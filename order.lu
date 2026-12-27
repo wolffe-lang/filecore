@@ -1,26 +1,289 @@
+/// Natural ordering for glade (Unicode simple fold and ASCII digit runs).
 pub const GLADE_NATURAL: int = 0
+/// Quarry's old ASCII case-folded byte order. Group directories at the caller.
 pub const QUARRY_LEGACY: int = 1
 
-pub struct Collation { generation: int }
+/// Simple case-fold data, loaded once per sort rather than per comparison.
+pub struct Collation { spans: List[int] }
 
-pub fn collation() -> Collation {
-    Collation { generation: 16 }
+/// Open the pinned Unicode simple-fold table.
+pub fn collation() -> Collation { Collation { spans: unicode_fold_spans() } }
+
+fn sign(x: int, y: int) -> int { if x < y then -1 else (if x > y then 1 else 0) }
+fn ascii_fold(x: int) -> int { if x >= 65 && x <= 90 then x + 32 else x }
+
+fn simple_fold(c: Collation, cp: int) -> int {
+    if cp < 128 { return ascii_fold(cp) }
+    var low = 0
+    var high = c.spans.len / 4
+    while low < high {
+        let middle = low + (high - low) / 2
+        let p = middle * 4
+        let first = c.spans[p]
+        if cp < first {
+            high = middle
+        } else if cp > c.spans[p + 1] {
+            low = middle + 1
+        } else {
+            return if (cp - first) % c.spans[p + 2] == 0 then cp + c.spans[p + 3] else cp
+        }
+    }
+    cp
 }
 
+// Invalid bytes are distinct, above Unicode. Advance only one on error.
+fn scalar(raw: List[byte], at: int) -> (int, int) {
+    let first = raw[at] as int
+    if first < 128 { return (first, 1) }
+    let invalid = (0x110000 + first, 1)
+    var cp = 0
+    var width = 0
+    var minimum = 0
+    if first >= 0xc2 && first <= 0xdf {
+        cp = first - 0xc0
+        width = 2
+        minimum = 0x80
+    } else if first >= 0xe0 && first <= 0xef {
+        cp = first - 0xe0
+        width = 3
+        minimum = 0x800
+    } else if first >= 0xf0 && first <= 0xf4 {
+        cp = first - 0xf0
+        width = 4
+        minimum = 0x10000
+    } else {
+        return invalid
+    }
+    if raw.len - at < width { return invalid }
+    var j = 1
+    while j < width {
+        let b = raw[at + j] as int
+        if b < 0x80 || b > 0xbf { return invalid }
+        cp = cp * 64 + b - 0x80
+        j += 1
+    }
+    if cp < minimum || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return invalid }
+    (cp, width)
+}
+
+fn digit(x: int) -> bool { x >= 48 && x <= 57 }
+
+const TEXT: int = 0
+const DIGITS: int = 1
+const NUMBER: int = 2
+const TIE: int = 3
+const FINISHED: int = 4
+
+struct Compare {
+    phase: int,
+    a: int,
+    b: int,
+    aend: int,
+    bend: int,
+    asig: int,
+    bsig: int,
+    at: int,
+    result: int,
+}
+
+fn start_compare() -> Compare {
+    Compare { phase: TEXT, a: 0, b: 0, aend: 0, bend: 0, asig: 0, bsig: 0, at: 0, result: 0 }
+}
+
+fn finish(mut cur: Compare, result: int) {
+    cur.result = result
+    cur.phase = FINISHED
+}
+
+// One tick reads at most two Unicode scalars or two digit-run bytes.
+fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], b: List[byte]) -> Compare {
+    var next = copy cur
+    if next.phase == TEXT {
+        if next.a == a.len || next.b == b.len {
+            let end = sign(a.len - next.a, b.len - next.b)
+            if end == 0 { next.phase = TIE } else { finish(mut next, end) }
+            return next
+        }
+        let x = a[next.a] as int
+        let y = b[next.b] as int
+        if policy == QUARRY_LEGACY {
+            let order = sign(ascii_fold(x), ascii_fold(y))
+            if order != 0 { finish(mut next, order) } else {
+                next.a += 1
+                next.b += 1
+            }
+            return next
+        }
+        if digit(x) && digit(y) {
+            next.aend = next.a
+            next.bend = next.b
+            next.asig = next.a
+            next.bsig = next.b
+            next.phase = DIGITS
+            return next
+        }
+        let ax = scalar(a, next.a)
+        let by = scalar(b, next.b)
+        let order = sign(simple_fold(c, ax.0), simple_fold(c, by.0))
+        if order != 0 { finish(mut next, order) } else {
+            next.a += ax.1
+            next.b += by.1
+        }
+    } else if next.phase == DIGITS {
+        let more_a = next.aend < a.len && digit(a[next.aend] as int)
+        let more_b = next.bend < b.len && digit(b[next.bend] as int)
+        if more_a {
+            if next.asig == next.aend && a[next.aend] == 48 as byte { next.asig += 1 }
+            next.aend += 1
+        }
+        if more_b {
+            if next.bsig == next.bend && b[next.bend] == 48 as byte { next.bsig += 1 }
+            next.bend += 1
+        }
+        if !more_a && !more_b {
+            let order = sign(next.aend - next.asig, next.bend - next.bsig)
+            if order != 0 { finish(mut next, order) } else {
+                next.at = 0
+                next.phase = NUMBER
+            }
+        }
+    } else if next.phase == NUMBER {
+        if next.at == next.aend - next.asig {
+            let zeros = sign(next.asig - next.a, next.bsig - next.b)
+            if zeros != 0 { finish(mut next, zeros) } else {
+                next.a = next.aend
+                next.b = next.bend
+                next.at = 0
+                next.phase = TEXT
+            }
+        } else {
+            let order = sign(a[next.asig + next.at] as int, b[next.bsig + next.at] as int)
+            if order != 0 { finish(mut next, order) } else { next.at += 1 }
+        }
+    } else if next.phase == TIE {
+        if next.at == a.len || next.at == b.len {
+            finish(mut next, sign(a.len, b.len))
+        } else {
+            let order = sign(a[next.at] as int, b[next.at] as int)
+            if order != 0 { finish(mut next, order) } else { next.at += 1 }
+        }
+    }
+    next
+}
+
+/// Compare names: negative, zero or positive, with raw bytes breaking primary ties.
 pub fn compare_names(c: Collation, policy: int, a: Name, b: Name) -> int {
-    0
+    var cur = start_compare()
+    while cur.phase != FINISHED { cur = compare_tick(cur, c, policy, a.raw, b.raw) }
+    cur.result
 }
 
-pub struct NameSort { count: int }
-
-pub fn start_name_sort(policy: int, names: List[Name]) -> NameSort {
-    NameSort { count: names.len }
+/// Cancellable merge sort of indices. Drop it to cancel; it performs no I/O.
+pub struct NameSort {
+    policy: int,
+    names: List[Name],
+    c: Collation,
+    a: List[int],
+    b: List[int],
+    to_b: bool,
+    width: int,
+    first: int,
+    left: int,
+    middle: int,
+    right: int,
+    end: int,
+    out: int,
+    comparing: Compare,
+    done: bool,
 }
 
+/// Take the owned names and start an empty continuation; indices are built in slices.
+pub fn start_name_sort(policy: int, take names: List[Name]) -> NameSort {
+    let empty = names.len == 0
+    NameSort {
+        policy: policy, names: names, c: collation(), a: List[int](), b: List[int](),
+        to_b: true, width: 1, first: 0, left: 0, middle: 0, right: 0, end: 0,
+        out: 0, comparing: start_compare(), done: empty,
+    }
+}
+
+fn plus_to(x: int, width: int, limit: int) -> int {
+    if width > limit - x then limit else x + width
+}
+
+fn index_in(plan: NameSort, at: int) -> int {
+    if plan.to_b then plan.a[at] else plan.b[at]
+}
+
+fn take_index(mut plan: NameSort, left: bool) {
+    let i = if left then plan.left else plan.right
+    let value = index_in(plan, i)
+    if plan.to_b { plan.b[plan.out] = value } else { plan.a[plan.out] = value }
+    plan.out += 1
+    if left { plan.left += 1 } else { plan.right += 1 }
+}
+
+fn sort_tick(mut plan: NameSort) {
+    let n = plan.names.len
+    if plan.a.len < n {
+        let i = plan.a.len
+        (mut plan.a).push(i)
+        (mut plan.b).push(i)
+        if n == 1 { plan.done = true }
+        return
+    }
+    if plan.first == n {
+        plan.to_b = !plan.to_b
+        if plan.width >= n - plan.width {
+            plan.done = true
+            return
+        }
+        plan.width *= 2
+        plan.first = 0
+        plan.end = 0
+        plan.out = 0
+        return
+    }
+    if plan.out == plan.end {
+        if plan.end > plan.first {
+            plan.first = plan.end
+            return
+        }
+        plan.left = plan.first
+        plan.middle = plus_to(plan.first, plan.width, n)
+        plan.right = plan.middle
+        plan.end = plus_to(plan.middle, plan.width, n)
+        return
+    }
+    if plan.left == plan.middle {
+        take_index(mut plan, false)
+    } else if plan.right == plan.end {
+        take_index(mut plan, true)
+    } else {
+        let li = index_in(plan, plan.left)
+        let ri = index_in(plan, plan.right)
+        let next = compare_tick(plan.comparing, plan.c, plan.policy, plan.names[li].raw, plan.names[ri].raw)
+        if next.phase == FINISHED {
+            take_index(mut plan, next.result <= 0)
+            plan.comparing = start_compare()
+        } else {
+            plan.comparing = next
+        }
+    }
+}
+
+/// Spend at most `work` ticks, including long-name comparisons. True at completion.
 pub fn step_name_sort(mut plan: NameSort, work: int) -> bool {
-    true
+    var remaining = work
+    while remaining > 0 && !plan.done {
+        sort_tick(mut plan)
+        remaining -= 1
+    }
+    plan.done
 }
 
-pub fn name_sort_result(plan: NameSort) -> List[int] ! {not_ready} {
-    List[int]()
+/// Take the final stable order. Refuses if the sort was not finished.
+pub fn name_sort_result(take plan: NameSort) -> List[int] ! {not_ready} {
+    if !plan.done { return not_ready }
+    if plan.to_b then plan.a else plan.b
 }
