@@ -173,14 +173,52 @@ fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], a_start:
     next
 }
 
+// The first digit is already known equal. Advance only when the complete
+// runs match, including their leading zeros. At a mismatch keep both cursors.
+fn identical_number_end(a: List[byte], a_start: int, a_len: int,
+                        b: List[byte], b_start: int, b_len: int, at: int) -> int {
+    var end = at + 1
+    var unequal = false
+    while end < a_len && end < b_len {
+        let x = a[a_start + end] as int
+        let y = b[b_start + end] as int
+        if x < 48 || x > 57 || y < 48 || y > 57 { break }
+        if x != y { unequal = true; break }
+        end += 1
+    }
+    let more_a = end < a_len && digit(a[a_start + end] as int)
+    let more_b = end < b_len && digit(b[b_start + end] as int)
+    if unequal || more_a || more_b { return at }
+    end
+}
+
+// The first byte is already known equal. Decode one side within its range;
+// the other side is valid only if it has all the same bytes in its range.
+fn identical_scalar_end(a: List[byte], a_start: int, a_len: int,
+                        b: List[byte], b_start: int, b_len: int, at: int) -> int {
+    let piece = scalar(a, a_start + at, a_start + a_len)
+    if piece.0 > 0x10ffff { return at }
+    if piece.1 > b_len - at { return at }
+    for i in 1..piece.1 {
+        if a[a_start + at + i] != b[b_start + at + i] { return at }
+    }
+    at + piece.1
+}
+
 fn identical_token_prefix(a: List[byte], a_start: int, a_len: int,
                           b: List[byte], b_start: int, b_len: int) -> int {
-    // First witness: the landed ASCII-only behavior, without a token skip.
     var prefix = 0
     while prefix < a_len && prefix < b_len {
         let x = a[a_start + prefix] as int
-        if x >= 128 || (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }
-        prefix += 1
+        if x != b[b_start + prefix] as int { break }
+        if x < 128 && (x < 48 || x > 57) {
+            prefix += 1
+        } else {
+            let end = if x < 128 then identical_number_end(a, a_start, a_len, b, b_start, b_len, prefix)
+                      else identical_scalar_end(a, a_start, a_len, b, b_start, b_len, prefix)
+            if end == prefix { break }
+            prefix = end
+        }
     }
     prefix
 }
