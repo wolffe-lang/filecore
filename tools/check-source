@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Hold the local source rules in docs/SOURCES.md."""
+
+import argparse
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DECL = re.compile(r"^\s*pub(?:\(pkg\))?\s+(?:fn|struct|const|error|enum|type|trait)\s+(\w+)")
+FORBIDDEN = re.compile(r"\b(?:unsafe|extern)\b|\bimport\s+c\b|"
+                       r"\bstd\s*\.\s*(?:env|process)\b|\b(?:env|process)_\w+\s*\(|"
+                       r"\b(?:print|eprint|print_raw|eprint_raw|os_exec)\s*\(")
+
+
+def rules(files, load):
+    errors = []
+    leaves = {}
+    if "docs/SOURCES.md" not in files or "unicode/LICENSE" not in files:
+        errors.append("missing source policy or Unicode notice")
+    files = sorted(files)
+    library = []
+    for path in files:
+        parts = PurePosixPath(path).parts
+        if parts[-1] == "CLAUDE.md":
+            errors.append(f"{path}: private instructions in the source tree")
+        if not path.endswith(".lu") or parts[0] in {"tests", "bench"}:
+            continue
+        library.append(path)
+        if len(parts) > 1:
+            owner = "/".join(parts[:-1])
+            leaf = parts[-2]
+            if not leaf.startswith("filecore_"):
+                errors.append(f"{path}: child module lacks the filecore_ prefix")
+            if leaves.setdefault(leaf, owner) != owner:
+                errors.append(f"{path}: duplicate final module name {leaf}")
+        lines = load(path).splitlines()
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("//"):
+                continue
+            # Conservative on executable lines, including interpolation. This
+            # is a source rule, not a substitute for the compiler's capability check.
+            if FORBIDDEN.search(line):
+                errors.append(f"{path}:{i + 1}: code outside the engine capability policy")
+            if (found := DECL.match(line)) is not None:
+                before = i - 1
+                while before >= 0 and lines[before].lstrip().startswith("#["):
+                    before -= 1
+                if before < 0 or not lines[before].lstrip().startswith("///"):
+                    errors.append(f"{path}:{i + 1}: undocumented public item {found[1]}")
+    if not library:
+        errors.append("no library source was found")
+    return errors
+
+
+def self_test():
+    docs = {"docs/SOURCES.md": "", "unicode/LICENSE": "", "f.lu": "/// unsafe is forbidden\npub fn answer() -> int { 1 }\n"}
+    assert rules(docs, docs.__getitem__) == []
+    wrong = {**docs, "f.lu": 'pub fn bad() { print("hi") }\n', "inner/page/rows.lu": "use std.env\n"}
+    observed = rules(wrong, wrong.__getitem__)
+    assert len(observed) == 4, observed
+    print("PASS source.selftest")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--self-test", action="store_true")
+    a = p.parse_args()
+    if a.self_test:
+        self_test()
+        return 0
+    names = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True).stdout
+    errors = rules(set(names.decode().split("\0")) - {""}, lambda path: (ROOT / path).read_text(encoding="utf-8"))
+    for error in errors:
+        print(f"FAIL source: {error}")
+    if errors:
+        return 1
+    print("PASS source.policy")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
