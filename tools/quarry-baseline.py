@@ -7,6 +7,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -19,6 +20,7 @@ import time
 QUARRY = "f0d36821982a3df35482eaaa78c7ef51a5744706"
 TIMEOUT = 5.0
 LIMIT = 262144
+REAL_TESTS = ("dialog", "grid", "job", "keys", "nav", "pane", "paste", "preview", "ui", "worker")
 
 
 def take_output(master, screen):
@@ -79,11 +81,14 @@ def main():
     p.add_argument("--wolf", type=Path, required=True)
     p.add_argument("--quarry", type=Path, required=True)
     p.add_argument("--work", type=Path, required=True)
-    p.add_argument("--phase", choices=("all", "build", "version", "unit", "pty"), default="all")
+    p.add_argument("--phase", choices=("all", "stage", "build", "version", "unit", "unit_real", "pty"), default="all")
+    p.add_argument("--revision", default=QUARRY)
     p.add_argument("--negative", action="store_true", help="expect a missing first-frame marker")
     a = p.parse_args()
     if os.geteuid() == 0:
         raise SystemExit("FAIL quarry.user: run as the current ordinary user")
+    if not re.fullmatch(r"[0-9a-f]{40}", a.revision):
+        raise SystemExit("FAIL quarry.pin: expected a full Git commit ID")
     wolf, repo, work = a.wolf.resolve(strict=True), a.quarry.resolve(strict=True), a.work.absolute()
     source, folder, home, temp = (work / name for name in ("source", "folder", "home", "tmp"))
     env = dict(os.environ, HOME=str(home), TMPDIR=str(temp), SHELL="/bin/sh", TERM="xterm-256color")
@@ -102,20 +107,25 @@ def main():
             raise SystemExit(1) from e
         print(f"PASS quarry.{row}", flush=True)
 
-    if a.phase in {"all", "build"}:
+    if a.phase in {"all", "stage", "build"}:
         work.mkdir()
         for d in (source, folder, home, temp):
             d.mkdir()
         archive = work / "source.tar"
         with archive.open("wb") as out:
-            subprocess.run(["git", "-C", str(repo), "archive", QUARRY], stdout=out, timeout=8, check=True)
+            subprocess.run(["git", "-C", str(repo), "archive", a.revision], stdout=out, timeout=8, check=True)
         with tarfile.open(archive) as tar:
             tar.extractall(source, filter="data")
+        if a.phase == "stage":
+            print("PASS quarry.stage", flush=True)
+            return
         command("build", [str(wolf), "build", "quarry.lu", "-o", str(binary)], 22)
     if a.phase in {"all", "version"}:
         command("version", ["python3", "-I", "tools/check-version", "--bin", str(binary)], 6)
     if a.phase in {"all", "unit"}:
         command("unit", [str(wolf), "test", "--native"], 40)
+    if a.phase == "unit_real":
+        command("unit_real", [str(wolf), "test", "--native", *[f"{name}_test.lu" for name in REAL_TESTS]], 40)
     if a.phase in {"all", "pty"}:
         (folder / "one.txt").write_text("first\n", encoding="utf-8")
         (folder / "two.txt").write_text("second\n", encoding="utf-8")
