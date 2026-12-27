@@ -21,6 +21,19 @@ TIMEOUT = 5.0
 LIMIT = 262144
 
 
+def take_output(master, screen):
+    try:
+        chunk = os.read(master, 8192)
+    except OSError as e:
+        if e.errno != errno.EIO:  # Linux PTY EOF
+            raise
+        return False
+    if len(screen) + len(chunk) > LIMIT:
+        raise RuntimeError("PTY capture exceeded limit")
+    screen.extend(chunk)
+    return bool(chunk)
+
+
 def session(binary, folder, env, negative):
     pid, master = pty.fork()
     if pid == 0:
@@ -41,21 +54,15 @@ def session(binary, folder, env, negative):
         while time.monotonic() < due:
             left = max(0, due - time.monotonic())
             if select.select([master], [], [], min(left, 0.05))[0]:
-                try:
-                    chunk = os.read(master, 8192)
-                except OSError as e:
-                    if e.errno != errno.EIO:  # Linux PTY EOF
-                        raise
-                    chunk = b""
-                if len(screen) + len(chunk) > LIMIT:
-                    raise RuntimeError("PTY capture exceeded limit")
-                screen.extend(chunk)
+                take_output(master, screen)
             if not quit_sent and all(marker in screen for marker in shown):
                 os.write(master, b"q")
                 quit_sent = True
             got, status = os.waitpid(pid, os.WNOHANG)
             if got == pid:
                 reaped = True
+                while select.select([master], [], [], 0)[0] and take_output(master, screen):
+                    pass
                 if quit_sent and os.waitstatus_to_exitcode(status) == 0 and b"\x1b[?1049l" in screen:
                     return screen
                 raise RuntimeError(f"quit={quit_sent}, pid status={status}")
@@ -72,35 +79,52 @@ def main():
     p.add_argument("--wolf", type=Path, required=True)
     p.add_argument("--quarry", type=Path, required=True)
     p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--phase", choices=("all", "build", "version", "unit", "pty"), default="all")
     p.add_argument("--negative", action="store_true", help="expect a missing first-frame marker")
     a = p.parse_args()
     if os.geteuid() == 0:
-        raise SystemExit("FAIL quarry.pty: run as the current ordinary user")
+        raise SystemExit("FAIL quarry.user: run as the current ordinary user")
     wolf, repo, work = a.wolf.resolve(strict=True), a.quarry.resolve(strict=True), a.work.absolute()
-    work.mkdir()
     source, folder, home, temp = (work / name for name in ("source", "folder", "home", "tmp"))
-    for d in (source, folder, home, temp):
-        d.mkdir()
-    archive = work / "source.tar"
-    with archive.open("wb") as out:
-        subprocess.run(["git", "-C", str(repo), "archive", QUARRY], stdout=out, check=True)
-    with tarfile.open(archive) as tar:
-        tar.extractall(source, filter="data")
     env = dict(os.environ, HOME=str(home), TMPDIR=str(temp), SHELL="/bin/sh", TERM="xterm-256color")
     env.pop("WOLF_STD", None)
     env.pop("WOLF_RT_LIB", None)
     binary = work / "quarry"
-    subprocess.run([str(wolf), "build", "quarry.lu", "-o", str(binary)], cwd=source, env=env, check=True)
-    subprocess.run([str(wolf), "test", "--native"], cwd=source, env=env, check=True)
-    subprocess.run(["python3", "-I", "tools/check-version", "--bin", str(binary)], cwd=source, env=env, check=True)
-    (folder / "one.txt").write_text("first\n", encoding="utf-8")
-    (folder / "two.txt").write_text("second\n", encoding="utf-8")
-    try:
-        shown = session(binary, folder, env, a.negative)
-    except RuntimeError as e:
-        raise SystemExit(f"FAIL quarry.pty: {e}") from e
-    (work / "session.bin").write_bytes(shown)
-    print("PASS quarry.pty")
+
+    def command(row, args, timeout):
+        try:
+            subprocess.run(args, cwd=source, env=env, timeout=timeout, check=True)
+        except subprocess.TimeoutExpired as e:
+            print(f"FAIL quarry.{row}.timeout seconds={timeout}", flush=True)
+            raise SystemExit(124) from e
+        except subprocess.CalledProcessError as e:
+            print(f"FAIL quarry.{row}.exit status={e.returncode}", flush=True)
+            raise SystemExit(1) from e
+        print(f"PASS quarry.{row}", flush=True)
+
+    if a.phase in {"all", "build"}:
+        work.mkdir()
+        for d in (source, folder, home, temp):
+            d.mkdir()
+        archive = work / "source.tar"
+        with archive.open("wb") as out:
+            subprocess.run(["git", "-C", str(repo), "archive", QUARRY], stdout=out, timeout=8, check=True)
+        with tarfile.open(archive) as tar:
+            tar.extractall(source, filter="data")
+        command("build", [str(wolf), "build", "quarry.lu", "-o", str(binary)], 22)
+    if a.phase in {"all", "version"}:
+        command("version", ["python3", "-I", "tools/check-version", "--bin", str(binary)], 6)
+    if a.phase in {"all", "unit"}:
+        command("unit", [str(wolf), "test", "--native"], 40)
+    if a.phase in {"all", "pty"}:
+        (folder / "one.txt").write_text("first\n", encoding="utf-8")
+        (folder / "two.txt").write_text("second\n", encoding="utf-8")
+        try:
+            shown = session(binary, folder, env, a.negative)
+        except (RuntimeError, OSError) as e:
+            raise SystemExit(f"FAIL quarry.pty: {e}") from e
+        (work / "session.bin").write_bytes(shown)
+        print("PASS quarry.pty", flush=True)
 
 
 if __name__ == "__main__":

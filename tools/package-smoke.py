@@ -4,12 +4,41 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
 
 def run(args, cwd, env=None):
     return subprocess.run(args, cwd=cwd, env=env, check=True)
+
+
+def git_bytes(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, stdout=subprocess.PIPE).stdout
+
+
+def identity(path):
+    return path.name == "wolf.pkg" or path.suffix in {".lu", ".wolfi"}
+
+
+def compare_vendor(repo, head, consumer, address):
+    # The ledger stores a content address, not a Git SHA. Check the vendored
+    # identity files against the requested Git snapshot as a second witness.
+    vendor = consumer / "vendor" / "wolf" / address
+    # The store layout on some releases drops the printed multihash prefix.
+    if not vendor.is_dir():
+        vendor = consumer / "vendor" / "wolf" / address.removeprefix("b3:")
+    if not (vendor / "wolf.pkg").is_file():
+        raise SystemExit("FAIL pkg.vendor_layout: no root manifest at the locked address")
+    tree = git_bytes(repo, "ls-tree", "-rz", "--name-only", head).decode().split("\0")
+    expected = {name for name in tree if name and identity(Path(name))}
+    actual = {item.relative_to(vendor).as_posix() for item in vendor.rglob("*")
+              if item.is_file() and identity(item)}
+    if expected != actual:
+        raise SystemExit("FAIL pkg.vendor_tree: identity-file set differs from Git")
+    for name in sorted(expected):
+        if (vendor / name).read_bytes() != git_bytes(repo, "show", f"{head}:{name}"):
+            raise SystemExit(f"FAIL pkg.vendor_tree: {name} differs from Git")
 
 
 def main():
@@ -48,11 +77,24 @@ def main():
         return env
 
     online = clean_env("lock-home")
+    online["GIT_ALLOW_PROTOCOL"] = "file"
+    pinned = git_bytes(origin, "rev-parse", "refs/tags/v0.0.1^{commit}").strip().decode()
+    if pinned != a.head:
+        raise SystemExit("FAIL pkg.source_pin: synthetic tag names the wrong Git revision")
     run([str(wolf), "update"], consumer, online)
     lock = consumer / "wolf.sum"
-    if not lock.is_file() or a.head not in lock.read_text(encoding="utf-8"):
-        raise SystemExit("FAIL pkg.lock_pin: wolf.sum did not pin the tested commit")
+    if not lock.is_file():
+        raise SystemExit("FAIL pkg.ledger: no wolf.sum")
+    entries = [line.strip() for line in lock.read_text(encoding="utf-8").splitlines()
+               if line.strip() and not line.lstrip().startswith("#")]
+    match = (re.fullmatch(r"filecore 0\.0\.1 (b3:[0-9a-f]{64}) caps=-", entries[0])
+             if len(entries) == 1 else None)
+    if match is None:
+        raise SystemExit(f"FAIL pkg.ledger: wrong entry shape: {entries!r}")
+    print(f"PASS pkg.ledger {match[1]}", flush=True)
     run([str(wolf), "vendor"], consumer, online)
+    compare_vendor(repo, pinned, consumer, match[1])
+    print("PASS pkg.vendor_tree", flush=True)
     # Neither resolver cache nor the origin exists when the build runs.
     origin.rename(work / "withdrawn-origin")
     shutil.rmtree(work / "lock-home")
@@ -61,9 +103,9 @@ def main():
     binary = consumer / "smoke"
     run([str(wolf), "build", "smoke.lu", "-o", str(binary)], consumer, offline)
     done = subprocess.run([str(binary)], cwd=consumer, env=offline, check=True, capture_output=True)
+    print("PASS pkg.offline", flush=True)
     if done.stdout != (a.expect + "\n").encode() or done.stderr:
         raise SystemExit("FAIL pkg.import_value: " + repr((done.stdout, done.stderr)))
-    print("PASS pkg.offline")
     print("PASS pkg.import_value")
 
 
