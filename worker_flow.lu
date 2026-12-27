@@ -1,0 +1,37 @@
+/// Logical fragment accounting for a request, without storing payload bytes.
+pub struct FlowFragments {
+    pending: bool,
+}
+
+/// Start a request with no partial object.
+pub fn flow_fragments() -> FlowFragments {
+    FlowFragments { pending: false }
+}
+
+/// Account for one part. Refuse gaps, overlaps, invalid sizes and changed tags.
+pub fn flow_piece(mut fragments: FlowFragments, field: int, offset: int, size: int, last: bool) -> () ! {bad_fragment} {
+    // Red-first stand-in: this deliberately accepts every part.
+}
+
+/// Refuse an input end while any object is still partial.
+pub fn flow_input_end(fragments: FlowFragments) -> () ! {bad_fragment} {
+}
+
+/// One allowance for encoded data and for starting logical rows.
+pub struct FlowCredit {
+    pub rows: int,
+    pub bytes: int,
+}
+
+/// Invalid accounting or a valid debit that would exceed the allowance.
+pub error FlowCreditError = {bad_credit, no_credit}
+
+/// Make a credit window; an empty window never grants positive work.
+pub fn flow_credit(rows: int, bytes: int) -> FlowCredit ! {bad_credit} {
+    FlowCredit { rows: rows, bytes: bytes }
+}
+
+/// Spend part of the allowance. Determine row starts from local state.
+/// A refused debit leaves both counters unchanged.
+pub fn flow_debit(mut grant: FlowCredit, starts_row: bool, size: int) -> () ! FlowCreditError {
+}

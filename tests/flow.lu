@@ -1,0 +1,95 @@
+use filecore
+
+const TOP: int = 9223372036854775807
+
+fn report(row: str, ok: bool) -> int {
+    if ok { print("PASS {row}"); return 0 }
+    print("FAIL {row}")
+    1
+}
+
+fn input_open(state: filecore.FlowFragments) -> bool {
+    filecore.flow_input_end(state) else |_| { return true }
+    false
+}
+
+fn invalid_part(mut state: filecore.FlowFragments, field: int, offset: int, size: int) -> bool {
+    filecore.flow_piece(mut state, field, offset, size, false) else |e| {
+        return match e { bad_fragment => true }
+    }
+    false
+}
+
+fn fragment() -> bool {
+    var f = filecore.flow_fragments()
+    filecore.flow_piece(mut f, 2, 0, 8180, false) else |_| { return false }
+    let early = input_open(f)
+    let gap = invalid_part(mut f, 2, 8181, 1)
+    let overlap = invalid_part(mut f, 2, 8179, 2)
+    let changed = invalid_part(mut f, 3, 8180, 2)
+    filecore.flow_piece(mut f, 2, 8180, 2, true) else |_| { return false }
+    filecore.flow_input_end(f) else |_| { return false }
+    early && gap && overlap && changed
+}
+
+fn fragment_bounds() -> bool {
+    var f = filecore.flow_fragments()
+    let no_field = invalid_part(mut f, 0, 0, 1)
+    let before = invalid_part(mut f, 2, -1, 1)
+    let empty = invalid_part(mut f, 2, 0, 0)
+    let wrong_first = invalid_part(mut f, 2, 1, 1)
+    filecore.flow_piece(mut f, 2, 0, TOP, false) else |_| { return false }
+    let overflow = invalid_part(mut f, 2, TOP, 1)
+    no_field && before && empty && wrong_first && overflow && input_open(f)
+}
+
+fn no_credit(mut window: filecore.FlowCredit, starts_row: bool, size: int) -> bool {
+    filecore.flow_debit(mut window, starts_row, size) else |e| {
+        return match e { no_credit => true, bad_credit => false }
+    }
+    false
+}
+
+fn credit() -> bool {
+    var window = filecore.flow_credit(1, 5) else |_| { return false }
+    let too_many_bytes = no_credit(mut window, true, 6)
+    let untouched = window.rows == 1 && window.bytes == 5
+    filecore.flow_debit(mut window, true, 3) else |_| { return false }
+    let first = window.rows == 0 && window.bytes == 2
+    let too_many_rows = no_credit(mut window, true, 1)
+    filecore.flow_debit(mut window, false, 2) else |_| { return false }
+    var empty = filecore.flow_credit(0, 0) else |_| { return false }
+    let no_bytes = no_credit(mut empty, false, 1)
+    too_many_bytes && untouched && first && too_many_rows && no_bytes && window.rows == 0 && window.bytes == 0
+}
+
+fn invalid_credit(rows: int, size: int) -> bool {
+    let _ = filecore.flow_credit(rows, size) else |e| { return match e { bad_credit => true } }
+    false
+}
+
+fn invalid_debit(mut window: filecore.FlowCredit, size: int) -> bool {
+    filecore.flow_debit(mut window, true, size) else |e| {
+        return match e { bad_credit => true, no_credit => false }
+    }
+    false
+}
+
+fn credit_bounds() -> bool {
+    let negative_rows = invalid_credit(-1, 1)
+    let negative_bytes = invalid_credit(1, -1)
+    var window = filecore.flow_credit(1, TOP) else |_| { return false }
+    let zero = invalid_debit(mut window, 0)
+    let negative = invalid_debit(mut window, -1)
+    let unchanged = window.rows == 1 && window.bytes == TOP
+    filecore.flow_debit(mut window, true, TOP) else |_| { return false }
+    negative_rows && negative_bytes && zero && negative && unchanged && window.rows == 0 && window.bytes == 0
+}
+
+fn main() -> int {
+    let a = report("flow.fragment", fragment())
+    let b = report("flow.fragment_bounds", fragment_bounds())
+    let c = report("flow.credit", credit())
+    let d = report("flow.credit_bounds", credit_bounds())
+    a | b | c | d
+}
