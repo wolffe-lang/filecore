@@ -1,23 +1,28 @@
 /// The current bounded scan's generation; never use a host descriptor as its identity.
 pub struct ScanEpoch {
     latest: int,
+    running: bool,
 }
 
 /// Start a new session with no scan.
-pub fn scan_epoch() -> ScanEpoch { ScanEpoch { latest: 0 } }
+pub fn scan_epoch() -> ScanEpoch { ScanEpoch { latest: 0, running: false } }
 
 /// Allocate the next identity. An exhausted session must be replaced.
 pub fn begin_scan(mut epoch: ScanEpoch) -> int ! {generation_exhausted} {
     if epoch.latest == 9223372036854775807 { return generation_exhausted }
     epoch.latest += 1
+    epoch.running = true
     epoch.latest
 }
 
 /// Is this response for the session's current running scan?
-pub fn accepts_scan(epoch: ScanEpoch, generation: int) -> bool { true }
+pub fn accepts_scan(epoch: ScanEpoch, generation: int) -> bool {
+    epoch.running && epoch.latest == generation
+}
 
 /// Retire the matching generation on cancellation or completion.
 pub fn retire_scan(mut epoch: ScanEpoch, generation: int) {
+    if epoch.latest == generation { epoch.running = false }
 }
 
 /// The directory still exists.
