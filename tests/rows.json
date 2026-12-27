@@ -23,6 +23,18 @@
       "before": "        if bytes > remaining {",
       "after": "        if bytes > remaining && remaining == 0 {",
       "red": ["list.first_batch", "list.kinds"]
+    },
+    "scan_generation": {
+      "file": "refresh.lu",
+      "before": "    epoch.running && epoch.latest == generation",
+      "after": "    epoch.running",
+      "red": ["scan.superseded"]
+    },
+    "stamp_age": {
+      "file": "refresh.lu",
+      "before": "const STAMP_TRUST_SECONDS: int = 2",
+      "after": "const STAMP_TRUST_SECONDS: int = 0",
+      "red": ["refresh.same_tick", "refresh.age_edge"]
     }
   }
 }
