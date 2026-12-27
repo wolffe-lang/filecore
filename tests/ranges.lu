@@ -1,0 +1,104 @@
+use filecore
+use std.mem.budget
+
+fn report(row: str, ok: bool) -> int {
+    if ok { print("PASS {row}"); return 0 }
+    print("FAIL {row}")
+    1
+}
+
+fn equivalent(c: filecore.Collation, a: str, b: str) -> bool {
+    let left = filecore.name(a.bytes()) else |_| { return false }
+    let right = filecore.name(b.bytes()) else |_| { return false }
+    let joined = ("/" + a + "17/" + b + "30").bytes()
+    let second = 1 + a.len + 3
+    let natural = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, joined, 1, a.len, joined, second, b.len) else |_| { return false }
+    let legacy = filecore.compare_name_ranges(c, filecore.QUARRY_LEGACY, joined, 1, a.len, joined, second, b.len) else |_| { return false }
+    natural < 0 && natural == filecore.compare_names(c, filecore.GLADE_NATURAL, left, right) &&
+        legacy == filecore.compare_names(c, filecore.QUARRY_LEGACY, left, right)
+}
+
+fn order_equivalent(c: filecore.Collation) -> bool {
+    equivalent(c, "file2", "file10") && equivalent(c, "file2", "file02") &&
+        equivalent(c, "a99999999999999999999999999999999999999999", "a100000000000000000000000000000000000000000") &&
+        equivalent(c, "K2", "k10") && equivalent(c, "ς2", "Σ10") && equivalent(c, "z", "é") &&
+        equivalent(c, "FILE2", "file2")
+}
+
+fn digits(c: filecore.Collation) -> bool {
+    // The byte following each range would extend a digit run if the pool
+    // length were used instead of that range's end.
+    let pool = "xfile20/yfile109".bytes()
+    let forward = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, pool, 1, 5, pool, 9, 6) else |_| { return false }
+    let reverse = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, pool, 9, 6, pool, 1, 5) else |_| { return false }
+    let left = "file2x".bytes()
+    let right = "file02y".bytes()
+    let zeros = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, left, 0, 5, right, 0, 6) else |_| { return false }
+    forward < 0 && reverse > 0 && zeros < 0
+}
+
+fn utf8_boundary(c: filecore.Collation) -> bool {
+    let pool: List[byte] = [126 as byte, 195 as byte, 169 as byte, 0 as byte, 195 as byte, 169 as byte, 255 as byte]
+    // C3 alone is invalid and sorts above the valid C3 A9, even though
+    // the byte just outside the left range is A9.
+    let odd = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, pool, 1, 1, pool, 4, 2) else |_| { return false }
+    let equal = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, pool, 1, 2, pool, 4, 2) else |_| { return false }
+    odd > 0 && equal == 0
+}
+
+fn refuses(c: filecore.Collation, pool: List[byte], start: int, size: int) -> bool {
+    let _ = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, pool, start, size, pool, 0, 1) else |_| { return true }
+    false
+}
+
+fn bounds(c: filecore.Collation) -> bool {
+    let pool = "raw".bytes()
+    let a = refuses(c, pool, -1, 1)
+    let b = refuses(c, pool, 0, 0)
+    let d = refuses(c, pool, 0, -1)
+    let e = refuses(c, pool, 9223372036854775807, 1)
+    let f = refuses(c, pool, 1, 9223372036854775807)
+    var right = false
+    let _ = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, pool, 0, 1, pool, 2, 2) else |_| {
+        right = true
+        0
+    }
+    a && b && d && e && f && right
+}
+
+fn no_alloc(c: filecore.Collation) -> bool {
+    let a = "/file2X".bytes()
+    let b = "/file10Y".bytes()
+    let measured = region()
+    var score = 0
+    var failed = false
+    in measured {
+        for i in 0..64 {
+            let order = filecore.compare_name_ranges(c, filecore.GLADE_NATURAL, a, 1, 5, b, 1, 6) else |_| {
+                failed = true
+                0
+            }
+            score += order
+        }
+    }
+    // Positive control: perform the old materialization in an independent
+    // live region and use the result, so the ledger must see the copies.
+    let control = region()
+    var copied = 0
+    in control {
+        let x = a[1..6]
+        let y = b[1..7]
+        copied = x[4] as int - y[5] as int
+    }
+    !failed && score != 0 && copied != 0 && budget.charged(control) > 0 && budget.charged(measured) == 0
+}
+
+fn main() -> int {
+    let c = filecore.collation()
+    let a = report("range.order", order_equivalent(c))
+    let b = report("range.digits", digits(c))
+    let d = report("range.utf8_boundary", utf8_boundary(c))
+    let e = report("range.bounds", bounds(c))
+    let f = report("range.no_alloc", no_alloc(c))
+    a | b | d | e | f
+}

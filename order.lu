@@ -178,6 +178,21 @@ pub fn compare_names(c: Collation, policy: int, a: Name, b: Name) -> int {
     cur.result
 }
 
+/// Compare two ranges of name bytes with the same order as `compare_names`.
+/// A range that cannot name a nonempty part of its pool is `bad_range`.
+pub fn compare_name_ranges(c: Collation, policy: int, a: List[byte], a_start: int, a_len: int,
+                           b: List[byte], b_start: int, b_len: int) -> int ! {bad_range} {
+    // Red-first stand-in: it copies both ranges, uses the old order and
+    // answers equality on invalid bounds. Guard only to keep indexing safe.
+    if a_start < 0 || a_start > a.len || a_len <= 0 || a_len > a.len - a_start ||
+        b_start < 0 || b_start > b.len || b_len <= 0 || b_len > b.len - b_start {
+        return 0
+    }
+    let left = Name { raw: a[a_start..a_start + a_len] }
+    let right = Name { raw: b[b_start..b_start + b_len] }
+    compare_names(c, QUARRY_LEGACY, left, right)
+}
+
 /// Cancellable merge sort of indices. Drop it to cancel; it performs no I/O.
 pub struct NameSort {
     policy: int,
