@@ -46,6 +46,7 @@ def main():
     p.add_argument("--head", required=True)
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--expect", default="1")
+    p.add_argument("--caps", choices=("-", "fs"), default="-")
     a = p.parse_args()
     wolf = a.wolf.resolve(strict=True)
     repo = a.repo.resolve(strict=True)
@@ -86,8 +87,8 @@ def main():
         raise SystemExit("FAIL pkg.ledger: no wolf.sum")
     entries = [line.strip() for line in lock.read_text(encoding="utf-8").splitlines()
                if line.strip() and not line.lstrip().startswith("#")]
-    match = (re.fullmatch(r"filecore 0\.0\.1 (b3:[0-9a-f]{64}) caps=-", entries[0])
-             if len(entries) == 1 else None)
+    shape = r"filecore 0\.0\.1 (b3:[0-9a-f]{64}) caps=" + re.escape(a.caps)
+    match = re.fullmatch(shape, entries[0]) if len(entries) == 1 else None
     if match is None:
         raise SystemExit(f"FAIL pkg.ledger: wrong entry shape: {entries!r}")
     print(f"PASS pkg.ledger {match[1]}", flush=True)
