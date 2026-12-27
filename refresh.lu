@@ -66,7 +66,76 @@ pub struct StampSample {
     pub seen_ns: int,
 }
 
+const STAMP_TRUST_SECONDS: int = 2
+
+fn time_before(a_s: int, a_ns: int, b_s: int, b_ns: int) -> bool {
+    a_s < b_s || (a_s == b_s && a_ns < b_ns)
+}
+
+fn nanos_valid(n: int) -> bool {
+    n >= 0 && n < 1000000000
+}
+
+fn same_identity(a: FolderStamp, b: FolderStamp) -> bool {
+    a.mount == b.mount && a.dev == b.dev && a.ino == b.ino
+}
+
+fn stamp_present(s: FolderStamp) -> bool {
+    s.state == STAMP_PRESENT && s.identity_known
+}
+
+fn clock_valid(x: StampSample) -> bool {
+    x.clock_known && x.stamp.times_known && nanos_valid(x.seen_ns) &&
+        nanos_valid(x.stamp.mtime_ns) && nanos_valid(x.stamp.ctime_ns)
+}
+
+fn observation_before(a: StampSample, b: StampSample) -> bool {
+    time_before(a.seen_s, a.seen_ns, b.seen_s, b.seen_ns)
+}
+
+fn same_times(a: FolderStamp, b: FolderStamp) -> bool {
+    a.mtime_s == b.mtime_s && a.mtime_ns == b.mtime_ns &&
+        a.ctime_s == b.ctime_s && a.ctime_ns == b.ctime_ns
+}
+
+fn sufficiently_old(s: int, ns: int, compared_s: int, compared_ns: int) -> bool {
+    // Add to the old timestamp only after checking the signed bound.
+    if s > 9223372036854775807 - STAMP_TRUST_SECONDS { return false }
+    !time_before(compared_s, compared_ns, s + STAMP_TRUST_SECONDS, ns)
+}
+
 /// Compare the before/after listing stamps and one on-demand observation.
+/// A stable stamp younger than two seconds at listing completion is untrusted.
 pub fn compare_listing(before: StampSample, after: StampSample, request: StampSample) -> int {
+    let a = copy before.stamp
+    let b = copy after.stamp
+    let c = copy request.stamp
+    if a.state == STAMP_MISSING || b.state == STAMP_MISSING || c.state == STAMP_MISSING {
+        return LISTING_LOST
+    }
+    if !stamp_present(a) || !stamp_present(b) || !stamp_present(c) {
+        return LISTING_UNTRUSTED
+    }
+    if !same_identity(a, b) || !same_identity(b, c) {
+        return LISTING_LOST
+    }
+    if !clock_valid(before) || !clock_valid(after) || !clock_valid(request) ||
+        before.clock_epoch != after.clock_epoch || after.clock_epoch != request.clock_epoch ||
+        observation_before(after, before) || observation_before(request, after) {
+        return LISTING_UNTRUSTED
+    }
+    if !same_times(a, b) || !same_times(b, c) {
+        return LISTING_DIRTY
+    }
+    if a.counter_known != b.counter_known || b.counter_known != c.counter_known {
+        return LISTING_UNTRUSTED
+    }
+    if a.counter_known && (a.counter != b.counter || b.counter != c.counter) {
+        return LISTING_DIRTY
+    }
+    if !sufficiently_old(b.mtime_s, b.mtime_ns, after.seen_s, after.seen_ns) ||
+        !sufficiently_old(b.ctime_s, b.ctime_ns, after.seen_s, after.seen_ns) {
+        return LISTING_UNTRUSTED
+    }
     LISTING_UNCHANGED
 }
