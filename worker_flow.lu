@@ -1,23 +1,40 @@
+const FLOW_MAX_OFFSET: int = 9223372036854775807
+
 /// Logical fragment accounting for a request, without storing payload bytes.
 pub struct FlowFragments {
     pending: bool,
+    field: int,
+    next: int,
 }
 
 /// Start a request with no partial object.
 pub fn flow_fragments() -> FlowFragments {
-    FlowFragments { pending: false }
+    FlowFragments { pending: false, field: 0, next: 0 }
 }
 
-/// Account for one part. Refuse gaps, overlaps, invalid sizes and changed tags.
+/// Account for a nonempty part. Offsets are relative to the current object.
+/// A rejected part leaves the cursor unchanged; the caller enforces frame limits.
 pub fn flow_piece(mut fragments: FlowFragments, field: int, offset: int, size: int, last: bool) -> () ! {bad_fragment} {
-    // Red-first stand-in: this deliberately accepts every part.
+    if field <= 0 || offset < 0 || size <= 0 { return bad_fragment }
+    if size > FLOW_MAX_OFFSET - offset { return bad_fragment }
+    if fragments.pending {
+        if field != fragments.field || offset != fragments.next { return bad_fragment }
+    } else if offset != 0 {
+        return bad_fragment
+    }
+    fragments.pending = !last
+    if !last {
+        fragments.field = field
+        fragments.next = offset + size
+    }
 }
 
 /// Refuse an input end while any object is still partial.
 pub fn flow_input_end(fragments: FlowFragments) -> () ! {bad_fragment} {
+    if fragments.pending { return bad_fragment }
 }
 
-/// One allowance for encoded data and for starting logical rows.
+/// One allowance for data bytes (in units chosen by the caller) and for starting logical rows.
 pub struct FlowCredit {
     pub rows: int,
     pub bytes: int,
@@ -28,10 +45,15 @@ pub error FlowCreditError = {bad_credit, no_credit}
 
 /// Make a credit window; an empty window never grants positive work.
 pub fn flow_credit(rows: int, bytes: int) -> FlowCredit ! {bad_credit} {
+    if rows < 0 || bytes < 0 { return bad_credit }
     FlowCredit { rows: rows, bytes: bytes }
 }
 
 /// Spend part of the allowance. Determine row starts from local state.
 /// A refused debit leaves both counters unchanged.
 pub fn flow_debit(mut grant: FlowCredit, starts_row: bool, size: int) -> () ! FlowCreditError {
+    if size <= 0 || grant.rows < 0 || grant.bytes < 0 { return bad_credit }
+    if grant.bytes < size || (starts_row && grant.rows == 0) { return no_credit }
+    if starts_row { grant.rows -= 1 }
+    grant.bytes -= size
 }
