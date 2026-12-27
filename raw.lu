@@ -11,22 +11,58 @@ pub struct AbsolutePath {
     raw: List[byte],
 }
 
+fn check_component(raw: List[byte], first: int, last: int) -> () ! NameError {
+    let len = last - first
+    if len == 0 { return empty_name }
+    if raw[first] == 46 as byte && (len == 1 || (len == 2 && raw[first + 1] == 46 as byte)) {
+        return dot_name
+    }
+}
+
+/// Copy bytes as one component, rejecting empty, dot, slash, or NUL.
 pub fn name(raw: List[byte]) -> Name ! NameError {
-    Name { raw: List[byte]() }
+    for b in raw {
+        if b == 0 as byte { return path_has_nul }
+        if b == 47 as byte { return name_has_slash }
+    }
+    check_component(raw, 0, raw.len)?
+    Name { raw: raw[0..raw.len] }
 }
 
+/// Copy a canonical absolute path. No normalization or UTF-8 conversion.
+/// A relative path, empty component, dot component, or NUL is refused.
 pub fn absolute_path(raw: List[byte]) -> AbsolutePath ! NameError {
-    AbsolutePath { raw: List[byte]() }
+    if raw.len == 0 || raw[0] != 47 as byte { return not_absolute }
+    if raw.len == 1 { return AbsolutePath { raw: raw[0..1] } }
+    var first = 1
+    var i = 1
+    while i < raw.len {
+        let b = raw[i]
+        if b == 0 as byte { return path_has_nul }
+        if b == 47 as byte {
+            check_component(raw, first, i)?
+            first = i + 1
+        }
+        i += 1
+    }
+    check_component(raw, first, raw.len)?
+    AbsolutePath { raw: raw[0..raw.len] }
 }
 
+/// Copy the exact name bytes without a terminator.
 pub fn name_bytes(n: Name) -> List[byte] {
     n.raw[0..n.raw.len]
 }
 
+/// Copy the exact canonical absolute path bytes without a terminator.
 pub fn path_bytes(p: AbsolutePath) -> List[byte] {
     p.raw[0..p.raw.len]
 }
 
+/// Append one validated component without adding a second slash at root.
 pub fn child(p: AbsolutePath, n: Name) -> AbsolutePath {
-    AbsolutePath { raw: List[byte]() }
+    var raw = p.raw[0..p.raw.len]
+    if raw.len != 1 { (mut raw).push(47 as byte) }
+    for b in n.raw { (mut raw).push(b) }
+    AbsolutePath { raw: raw }
 }
