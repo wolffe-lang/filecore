@@ -6,6 +6,7 @@ pub struct NameStream {
     cursor: int,
     pending: List[byte],
     kind: int,
+    closed: bool,
     failed: bool,
 }
 
@@ -36,14 +37,15 @@ pub fn open_name_stream(path: AbsolutePath) -> NameStream ! NameStreamError {
             io => io,
         }
     }
-    NameStream { cursor: cursor, pending: List[byte](), kind: 2, failed: false }
+    NameStream { cursor: cursor, pending: List[byte](), kind: 2, closed: false, failed: false }
 }
 
 fn finish_stream(mut stream: NameStream) -> () ! NameStreamError {
-    if stream.cursor < 0 { return }
-    let cursor = stream.cursor
-    stream.cursor = -1
-    fs_dir_stream_close(cursor) else |e| {
+    if stream.closed { return }
+    // Native cursor IDs are opaque, including negative IDs such as -1.
+    // Retire our state before close, even if the host's close is refused.
+    stream.closed = true
+    fs_dir_stream_close(stream.cursor) else |e| {
         return match e {
             invalid => invalid,
             unsupported => unsupported,
@@ -94,7 +96,7 @@ pub fn next_name_page(mut stream: NameStream, max_rows: int, max_bytes: int) -> 
     var rows = List[ListedName]()
     var remaining = max_bytes
     var need = 0
-    while rows.len < max_rows && stream.cursor >= 0 {
+    while rows.len < max_rows && !stream.closed {
         if stream.pending.len == 0 && !read_pending(mut stream)? { break }
         let bytes = stream.pending.len
         if bytes > remaining {
@@ -106,7 +108,7 @@ pub fn next_name_page(mut stream: NameStream, max_rows: int, max_bytes: int) -> 
         (mut stream.pending).reset()
         remaining -= bytes
     }
-    NamePage { entries: rows, done: stream.cursor < 0, need_bytes: need }
+    NamePage { entries: rows, done: stream.closed, need_bytes: need }
 }
 
 /// Consume an early-stopped stream. Closing after EOF performs no second close.
