@@ -90,17 +90,23 @@
       "after": "if size < 0 || grant.rows < 0 || grant.bytes < 0 { return bad_credit }",
       "red": ["flow.credit_bounds"]
     },
-    "prefix_skip_digits": {
+    "token_cut_number": {
       "file": "order.lu",
-      "before": "if x >= 128 || (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }",
-      "after": "if x >= 128 || x != b[b_start + prefix] as int { break }",
-      "red": ["prefix.digits", "prefix.zeros"]
+      "before": "if unequal || more_a || more_b { return at }",
+      "after": "if unequal || more_a || more_b { return end }",
+      "red": ["prefix.digits", "prefix.zeros", "tokens.date", "tokens.scalar", "token_boundary.number"]
     },
-    "prefix_skip_non_ascii": {
+    "token_cut_scalar": {
       "file": "order.lu",
-      "before": "if x >= 128 || (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }",
-      "after": "if (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }",
-      "red": ["range.utf8_boundary", "prefix.utf8"]
+      "before": "if a[a_start + at + i] != b[b_start + at + i] { return at }",
+      "after": "if a[a_start + at + i] != b[b_start + at + i] { return at + i }",
+      "red": ["prefix.utf8", "tokens.scalar", "token_boundary.scalar"]
+    },
+    "token_skip_malformed": {
+      "file": "order.lu",
+      "before": "    if piece.0 > 0x10ffff { return at }",
+      "after": "    if piece.0 > 0x10ffff {\n        if scalar(b, b_start + at, b_start + b_len).0 > 0x10ffff { return at + 1 }\n        return at\n    }",
+      "red": ["token_boundary.malformed"]
     },
     "prefix_pool_end": {
       "file": "order.lu",
@@ -108,11 +114,11 @@
       "after": "while prefix < a.len - a_start && prefix < b.len - b_start {",
       "red": ["prefix.bounds"]
     },
-    "prefix_no_raw_tie": {
+    "token_drop_tie": {
       "file": "order.lu",
       "before": "if end == 0 { next.phase = TIE } else { finish(mut next, end) }",
       "after": "finish(mut next, end)",
-      "red": ["order.legacy", "range.order", "prefix.raw_tie"]
+      "red": ["order.legacy", "range.order", "prefix.raw_tie", "tokens.tie"]
     }
   }
 }
