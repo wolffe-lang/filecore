@@ -1,0 +1,26 @@
+pub const GLADE_NATURAL: int = 0
+pub const QUARRY_LEGACY: int = 1
+
+pub struct Collation { generation: int }
+
+pub fn collation() -> Collation {
+    Collation { generation: 16 }
+}
+
+pub fn compare_names(c: Collation, policy: int, a: Name, b: Name) -> int {
+    0
+}
+
+pub struct NameSort { count: int }
+
+pub fn start_name_sort(policy: int, names: List[Name]) -> NameSort {
+    NameSort { count: names.len }
+}
+
+pub fn step_name_sort(mut plan: NameSort, work: int) -> bool {
+    true
+}
+
+pub fn name_sort_result(plan: NameSort) -> List[int] ! {not_ready} {
+    List[int]()
+}
