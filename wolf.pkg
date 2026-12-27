@@ -1,0 +1,6 @@
+pkg {
+    name: "filecore",
+    version: "0.0.1",
+    edition: "1",
+    capabilities: [],
+}

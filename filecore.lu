@@ -1,0 +1,4 @@
+/// Current public package generation.
+pub fn api_version() -> int {
+    0
+}
