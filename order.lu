@@ -32,7 +32,7 @@ fn simple_fold(c: Collation, cp: int) -> int {
 }
 
 // Invalid bytes are distinct, above Unicode. Advance only one on error.
-fn scalar(raw: List[byte], at: int) -> (int, int) {
+fn scalar(raw: List[byte], at: int, end: int) -> (int, int) {
     let first = raw[at] as int
     if first < 128 { return (first, 1) }
     let invalid = (0x110000 + first, 1)
@@ -54,7 +54,7 @@ fn scalar(raw: List[byte], at: int) -> (int, int) {
     } else {
         return invalid
     }
-    if raw.len - at < width { return invalid }
+    if end - at < width { return invalid }
     var j = 1
     while j < width {
         let b = raw[at + j] as int
@@ -96,16 +96,18 @@ fn finish(mut cur: Compare, result: int) {
 }
 
 // One tick reads at most two Unicode scalars or two digit-run bytes.
-fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], b: List[byte]) -> Compare {
+// Cursor positions are local to each range, not to either backing pool.
+fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], a_start: int, a_len: int,
+                b: List[byte], b_start: int, b_len: int) -> Compare {
     var next = copy cur
     if next.phase == TEXT {
-        if next.a == a.len || next.b == b.len {
-            let end = sign(a.len - next.a, b.len - next.b)
+        if next.a == a_len || next.b == b_len {
+            let end = sign(a_len - next.a, b_len - next.b)
             if end == 0 { next.phase = TIE } else { finish(mut next, end) }
             return next
         }
-        let x = a[next.a] as int
-        let y = b[next.b] as int
+        let x = a[a_start + next.a] as int
+        let y = b[b_start + next.b] as int
         if policy == QUARRY_LEGACY {
             let order = sign(ascii_fold(x), ascii_fold(y))
             if order != 0 { finish(mut next, order) } else {
@@ -122,22 +124,22 @@ fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], b: List[
             next.phase = DIGITS
             return next
         }
-        let ax = scalar(a, next.a)
-        let by = scalar(b, next.b)
+        let ax = scalar(a, a_start + next.a, a_start + a_len)
+        let by = scalar(b, b_start + next.b, b_start + b_len)
         let order = sign(simple_fold(c, ax.0), simple_fold(c, by.0))
         if order != 0 { finish(mut next, order) } else {
             next.a += ax.1
             next.b += by.1
         }
     } else if next.phase == DIGITS {
-        let more_a = next.aend < a.len && digit(a[next.aend] as int)
-        let more_b = next.bend < b.len && digit(b[next.bend] as int)
+        let more_a = next.aend < a_len && digit(a[a_start + next.aend] as int)
+        let more_b = next.bend < b_len && digit(b[b_start + next.bend] as int)
         if more_a {
-            if next.asig == next.aend && a[next.aend] == 48 as byte { next.asig += 1 }
+            if next.asig == next.aend && a[a_start + next.aend] == 48 as byte { next.asig += 1 }
             next.aend += 1
         }
         if more_b {
-            if next.bsig == next.bend && b[next.bend] == 48 as byte { next.bsig += 1 }
+            if next.bsig == next.bend && b[b_start + next.bend] == 48 as byte { next.bsig += 1 }
             next.bend += 1
         }
         if !more_a && !more_b {
@@ -157,40 +159,45 @@ fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], b: List[
                 next.phase = TEXT
             }
         } else {
-            let order = sign(a[next.asig + next.at] as int, b[next.bsig + next.at] as int)
+            let order = sign(a[a_start + next.asig + next.at] as int, b[b_start + next.bsig + next.at] as int)
             if order != 0 { finish(mut next, order) } else { next.at += 1 }
         }
     } else if next.phase == TIE {
-        if next.at == a.len || next.at == b.len {
-            finish(mut next, sign(a.len, b.len))
+        if next.at == a_len || next.at == b_len {
+            finish(mut next, sign(a_len, b_len))
         } else {
-            let order = sign(a[next.at] as int, b[next.at] as int)
+            let order = sign(a[a_start + next.at] as int, b[b_start + next.at] as int)
             if order != 0 { finish(mut next, order) } else { next.at += 1 }
         }
     }
     next
 }
 
-/// Compare names: negative, zero or positive, with raw bytes breaking primary ties.
-pub fn compare_names(c: Collation, policy: int, a: Name, b: Name) -> int {
+fn compare_spans(c: Collation, policy: int, a: List[byte], a_start: int, a_len: int,
+                 b: List[byte], b_start: int, b_len: int) -> int {
     var cur = start_compare()
-    while cur.phase != FINISHED { cur = compare_tick(cur, c, policy, a.raw, b.raw) }
+    while cur.phase != FINISHED {
+        cur = compare_tick(cur, c, policy, a, a_start, a_len, b, b_start, b_len)
+    }
     cur.result
 }
 
-/// Compare two ranges of name bytes with the same order as `compare_names`.
-/// A range that cannot name a nonempty part of its pool is `bad_range`.
+/// Compare names: negative, zero or positive, with raw bytes breaking primary ties.
+pub fn compare_names(c: Collation, policy: int, a: Name, b: Name) -> int {
+    compare_spans(c, policy, a.raw, 0, a.raw.len, b.raw, 0, b.raw.len)
+}
+
+/// Compare two nonempty ranges with the same order as `compare_names`.
+/// Pools are read in place, including when both ranges use one pool. The
+/// caller supplies name bytes; this checks bounds, not name syntax.
+/// Return `bad_range` before indexing if either bound is outside its pool.
 pub fn compare_name_ranges(c: Collation, policy: int, a: List[byte], a_start: int, a_len: int,
                            b: List[byte], b_start: int, b_len: int) -> int ! {bad_range} {
-    // Red-first stand-in: it copies both ranges, uses the old order and
-    // answers equality on invalid bounds. Guard only to keep indexing safe.
     if a_start < 0 || a_start > a.len || a_len <= 0 || a_len > a.len - a_start ||
         b_start < 0 || b_start > b.len || b_len <= 0 || b_len > b.len - b_start {
-        return 0
+        return bad_range
     }
-    let left = Name { raw: a[a_start..a_start + a_len] }
-    let right = Name { raw: b[b_start..b_start + b_len] }
-    compare_names(c, QUARRY_LEGACY, left, right)
+    compare_spans(c, policy, a, a_start, a_len, b, b_start, b_len)
 }
 
 /// Cancellable merge sort of indices. Drop it to cancel; it performs no I/O.
@@ -277,7 +284,9 @@ fn sort_tick(mut plan: NameSort) {
     } else {
         let li = index_in(plan, plan.left)
         let ri = index_in(plan, plan.right)
-        let next = compare_tick(plan.comparing, plan.c, plan.policy, plan.names[li].raw, plan.names[ri].raw)
+        let next = compare_tick(plan.comparing, plan.c, plan.policy,
+                                plan.names[li].raw, 0, plan.names[li].raw.len,
+                                plan.names[ri].raw, 0, plan.names[ri].raw.len)
         if next.phase == FINISHED {
             take_index(mut plan, next.result <= 0)
             plan.comparing = start_compare()
