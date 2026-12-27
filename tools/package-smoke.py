@@ -18,22 +18,20 @@ def git_bytes(repo, *args):
 
 
 def identity(path):
-    return path.name == "wolf.pkg" or path.suffix in {".lu", ".wolfi"}
+    return (not set(path.parts[:-1]) & {".git", ".lu-cache", ".hg", ".svn", "vendor"}
+            and (path.name == "wolf.pkg" or path.suffix in {".lu", ".wolfi"}))
 
 
 def compare_vendor(repo, head, consumer, address):
     # The ledger stores a content address, not a Git SHA. Check the vendored
     # identity files against the requested Git snapshot as a second witness.
-    vendor = consumer / "vendor" / "wolf" / address
-    # The store layout on some releases drops the printed multihash prefix.
-    if not vendor.is_dir():
-        vendor = consumer / "vendor" / "wolf" / address.removeprefix("b3:")
+    vendor = consumer / "vendor" / "wolf" / address.removeprefix("b3:")
     if not (vendor / "wolf.pkg").is_file():
         raise SystemExit("FAIL pkg.vendor_layout: no root manifest at the locked address")
     tree = git_bytes(repo, "ls-tree", "-rz", "--name-only", head).decode().split("\0")
     expected = {name for name in tree if name and identity(Path(name))}
     actual = {item.relative_to(vendor).as_posix() for item in vendor.rglob("*")
-              if item.is_file() and identity(item)}
+              if item.is_file() and identity(item.relative_to(vendor))}
     if expected != actual:
         raise SystemExit("FAIL pkg.vendor_tree: identity-file set differs from Git")
     for name in sorted(expected):
@@ -71,7 +69,8 @@ def main():
         home = work / name
         home.mkdir()
         env = dict(os.environ, HOME=str(home), SHELL="/bin/sh", XDG_CACHE_HOME=str(home / "cache"),
-                   XDG_CONFIG_HOME=str(home / "config"), GIT_TERMINAL_PROMPT="0")
+                   XDG_CONFIG_HOME=str(home / "config"), WOLF_CACHE=str(home / "wolf-cache"),
+                   WOLF_STORE=str(home / "wolf-store"), GIT_TERMINAL_PROMPT="0")
         env.pop("WOLF_STD", None)
         env.pop("WOLF_RT_LIB", None)
         return env
