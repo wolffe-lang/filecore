@@ -1,0 +1,32 @@
+/// Why bytes do not form a name or a canonical absolute path.
+pub error NameError = {empty_name, dot_name, name_has_slash, path_has_nul, not_absolute}
+
+/// An exact single POSIX component. It is neither a display string nor a path.
+pub struct Name {
+    raw: List[byte],
+}
+
+/// An exact canonical absolute path. Root is one slash.
+pub struct AbsolutePath {
+    raw: List[byte],
+}
+
+pub fn name(raw: List[byte]) -> Name ! NameError {
+    Name { raw: List[byte]() }
+}
+
+pub fn absolute_path(raw: List[byte]) -> AbsolutePath ! NameError {
+    AbsolutePath { raw: List[byte]() }
+}
+
+pub fn name_bytes(n: Name) -> List[byte] {
+    n.raw[0..n.raw.len]
+}
+
+pub fn path_bytes(p: AbsolutePath) -> List[byte] {
+    p.raw[0..p.raw.len]
+}
+
+pub fn child(p: AbsolutePath, n: Name) -> AbsolutePath {
+    AbsolutePath { raw: List[byte]() }
+}

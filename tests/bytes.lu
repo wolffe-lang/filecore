@@ -1,0 +1,71 @@
+use filecore
+
+fn report(row: str, ok: bool) -> int {
+    if ok {
+        print("PASS {row}")
+        return 0
+    }
+    print("FAIL {row}")
+    1
+}
+
+fn raw_bytes() -> bool {
+    let raw: List[byte] = [255 as byte, 10 as byte, 92 as byte, 9 as byte]
+    let n = filecore.name(raw) else |_| { return false }
+    let regenerated = filecore.name_bytes(n)
+    if regenerated.len != 4 { return false }
+    if regenerated[0] != 255 as byte || regenerated[1] != 10 as byte || regenerated[2] != 92 as byte || regenerated[3] != 9 as byte {
+        return false
+    }
+    let root = filecore.absolute_path("/".bytes()) else |_| { return false }
+    let joined = filecore.path_bytes(filecore.child(root, n))
+    joined.len == 5 && joined[0] == 47 as byte && joined[1] == 255 as byte && joined[2] == 10 as byte
+}
+
+fn name_code(raw: List[byte]) -> int {
+    let _ = filecore.name(raw) else |e| {
+        return match e {
+            empty_name => 1,
+            dot_name => 2,
+            name_has_slash => 3,
+            path_has_nul => 4,
+            not_absolute => 5,
+        }
+    }
+    0
+}
+
+fn path_code(raw: List[byte]) -> int {
+    let _ = filecore.absolute_path(raw) else |e| {
+        return match e {
+            empty_name => 1,
+            dot_name => 2,
+            name_has_slash => 3,
+            path_has_nul => 4,
+            not_absolute => 5,
+        }
+    }
+    0
+}
+
+fn long_valid() -> bool {
+    var raw = List[byte]()
+    var i = 0
+    while i < 8192 {
+        (mut raw).push(120 as byte)
+        i += 1
+    }
+    let n = filecore.name(raw) else |_| { return false }
+    let bytes = filecore.name_bytes(n)
+    bytes.len == 8192 && bytes[0] == 120 as byte && bytes[8191] == 120 as byte
+}
+
+fn main() -> int {
+    let raw = report("bytes.raw", raw_bytes())
+    let check = report("bytes.validate", name_code("".bytes()) == 1 && name_code(".".bytes()) == 2 &&
+        name_code("..".bytes()) == 2 && name_code("a/b".bytes()) == 3 &&
+        name_code([65 as byte, 0 as byte]) == 4 && path_code("relative".bytes()) == 5 &&
+        path_code("/a//b".bytes()) == 1 && path_code("/a/../b".bytes()) == 2 && path_code("/a/".bytes()) == 1)
+    let long = report("bytes.long", long_valid())
+    raw | check | long
+}
