@@ -86,6 +86,30 @@
       "before": "if size <= 0 || grant.rows < 0 || grant.bytes < 0 { return bad_credit }",
       "after": "if size < 0 || grant.rows < 0 || grant.bytes < 0 { return bad_credit }",
       "red": ["flow.credit_bounds"]
+    },
+    "prefix_skip_digits": {
+      "file": "order.lu",
+      "before": "if x >= 128 || (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }",
+      "after": "if x >= 128 || x != b[b_start + prefix] as int { break }",
+      "red": ["prefix.digits", "prefix.zeros"]
+    },
+    "prefix_skip_non_ascii": {
+      "file": "order.lu",
+      "before": "if x >= 128 || (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }",
+      "after": "if (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }",
+      "red": ["range.utf8_boundary", "prefix.utf8"]
+    },
+    "prefix_pool_end": {
+      "file": "order.lu",
+      "before": "while prefix < a_len && prefix < b_len {",
+      "after": "while prefix < a.len - a_start && prefix < b.len - b_start {",
+      "red": ["prefix.bounds"]
+    },
+    "prefix_no_raw_tie": {
+      "file": "order.lu",
+      "before": "if end == 0 { next.phase = TIE } else { finish(mut next, end) }",
+      "after": "finish(mut next, end)",
+      "red": ["order.legacy", "range.order", "prefix.raw_tie"]
     }
   }
 }
