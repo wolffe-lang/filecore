@@ -36,6 +36,30 @@
       "before": "const STAMP_TRUST_SECONDS: int = 2",
       "after": "const STAMP_TRUST_SECONDS: int = 0",
       "red": ["refresh.same_tick", "refresh.age_edge"]
+    },
+    "range_digit_end": {
+      "file": "order.lu",
+      "before": "let more_a = next.aend < a_len && digit(a[a_start + next.aend] as int)",
+      "after": "let more_a = next.aend < a.len - a_start && digit(a[a_start + next.aend] as int)",
+      "red": ["range.order", "range.digits"]
+    },
+    "range_utf8_end": {
+      "file": "order.lu",
+      "before": "let ax = scalar(a, a_start + next.a, a_start + a_len)",
+      "after": "let ax = scalar(a, a_start + next.a, a.len)",
+      "red": ["range.utf8_boundary"]
+    },
+    "range_invalid": {
+      "file": "order.lu",
+      "before": "        return bad_range",
+      "after": "        return 0",
+      "red": ["range.bounds"]
+    },
+    "range_copy": {
+      "file": "order.lu",
+      "before": "    compare_spans(c, policy, a, a_start, a_len, b, b_start, b_len)",
+      "after": "    let copied_a = a[a_start..a_start + a_len]\n    let copied_b = b[b_start..b_start + b_len]\n    compare_spans(c, policy, copied_a, 0, copied_a.len, copied_b, 0, copied_b.len)",
+      "red": ["range.no_alloc"]
     }
   }
 }
