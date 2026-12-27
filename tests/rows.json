@@ -5,7 +5,8 @@
     "list": ["list.first_batch", "list.kinds", "list.stop"],
     "refresh": ["scan.superseded", "scan.retired", "refresh.same_tick", "refresh.age_edge", "refresh.changed", "refresh.missing", "refresh.clock"],
     "ranges": ["range.order", "range.digits", "range.utf8_boundary", "range.bounds", "range.no_alloc"],
-    "flow": ["flow.fragment", "flow.fragment_bounds", "flow.credit", "flow.credit_bounds"]
+    "flow": ["flow.fragment", "flow.fragment_bounds", "flow.credit", "flow.credit_bounds"],
+    "prefix": ["prefix.digits", "prefix.zeros", "prefix.utf8", "prefix.raw_tie", "prefix.equal", "prefix.bounds"]
   },
   "plants": {
     "raw": {

@@ -1,0 +1,47 @@
+use filecore
+
+const SHARED: str = "a deliberately long prefix shared by both names-"
+
+fn report(row: str, ok: bool) -> int {
+    if ok { print("PASS {row}"); return 0 }
+    print("FAIL {row}")
+    1
+}
+
+fn signs(c: filecore.Collation, policy: int, a: str, b: str, want: int) -> bool {
+    let pool = ("!" + a + "@" + b + "#").bytes()
+    let second = a.len + 2
+    let ab = filecore.compare_name_ranges(c, policy, pool, 1, a.len, pool, second, b.len) else |_| { return false }
+    let ba = filecore.compare_name_ranges(c, policy, pool, second, b.len, pool, 1, a.len) else |_| { return false }
+    let left = filecore.name(a.bytes()) else |_| { return false }
+    let right = filecore.name(b.bytes()) else |_| { return false }
+    ab == want && ba == -want && filecore.compare_names(c, policy, left, right) == want &&
+        filecore.compare_names(c, policy, right, left) == -want
+}
+
+fn both(c: filecore.Collation, a: str, b: str, natural: int, legacy: int) -> bool {
+    signs(c, filecore.GLADE_NATURAL, a, b, natural) && signs(c, filecore.QUARRY_LEGACY, a, b, legacy)
+}
+
+fn bounded(c: filecore.Collation, policy: int) -> bool {
+    // The two physical bytes after the left span must not join the prefix.
+    // If they do, the following z/a comparison reverses the prefix order.
+    let pool = (SHARED + "!z" + SHARED + "!a").bytes()
+    let second = SHARED.len + 2
+    let ab = filecore.compare_name_ranges(c, policy, pool, 0, SHARED.len, pool, second, SHARED.len + 2) else |_| { return false }
+    let ba = filecore.compare_name_ranges(c, policy, pool, second, SHARED.len + 2, pool, 0, SHARED.len) else |_| { return false }
+    ab == -1 && ba == 1
+}
+
+fn main() -> int {
+    let c = filecore.collation()
+    let a = report("prefix.digits", both(c, SHARED + "file100", SHARED + "file12", 1, -1))
+    let b = report("prefix.zeros", both(c, SHARED + "file0100", SHARED + "file012", 1, -1) &&
+        both(c, SHARED + "file02a", SHARED + "file2z", 1, -1) && both(c, SHARED + "file00", SHARED + "file0z", 1, -1))
+    let d = report("prefix.utf8", both(c, SHARED + "À100", SHARED + "à12", 1, -1))
+    let e = report("prefix.raw_tie", both(c, SHARED + "A-rest", SHARED + "a-REST", -1, -1))
+    let f = report("prefix.equal", both(c, SHARED + "same", SHARED + "same", 0, 0) &&
+        both(c, SHARED + "À0008", SHARED + "À0008", 0, 0))
+    let g = report("prefix.bounds", bounded(c, filecore.GLADE_NATURAL) && bounded(c, filecore.QUARRY_LEGACY))
+    a | b | d | e | f | g
+}
