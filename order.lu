@@ -175,7 +175,18 @@ fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], a_start:
 
 fn compare_spans(c: Collation, policy: int, a: List[byte], a_start: int, a_len: int,
                  b: List[byte], b_start: int, b_len: int) -> int {
+    // Only skip raw-equal ASCII text. A digit can start a length-ordered
+    // run, and a non-ASCII byte can be part of a scalar or an invalid byte.
+    var prefix = 0
+    while prefix < a_len && prefix < b_len {
+        let x = a[a_start + prefix] as int
+        if x >= 128 || (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }
+        prefix += 1
+    }
     var cur = start_compare()
+    cur.a = prefix
+    cur.b = prefix
+    // The raw tie pass still sees the original ranges and starts at zero.
     while cur.phase != FINISHED {
         cur = compare_tick(cur, c, policy, a, a_start, a_len, b, b_start, b_len)
     }
