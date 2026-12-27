@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+from shutil import copytree
 import subprocess
 import tarfile
 
@@ -44,6 +45,12 @@ def main():
         archive.extractall(source, filter="data")
     if a.plant:
         plant(source, a.plant)
+    # These families exercise unexported library invariants. Build them in a
+    # fresh copy of the archived package, not by widening the public API.
+    plan = json.loads((source / "tests/rows.json").read_text())
+    internal = set(plan.get("internal_families", []))
+    if not internal <= plan["families"].keys():
+        raise SystemExit("unknown internal family")
     env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / "cache"), TMPDIR=str(temp),
                SHELL="/bin/sh", WOLF_CACHE=str(home / "wolf-cache"), WOLF_STORE=str(home / "wolf-store"))
     env.pop("WOLF_STD", None)
@@ -53,10 +60,13 @@ def main():
         if not re.fullmatch(r"[a-z][a-z0-9_]*", row):
             raise SystemExit("bad row name")
         consumer = work / row
-        consumer.mkdir()
-        (consumer / "wolf.pkg").write_text(
-            'pkg { name: "row", version: "0.0.1", edition: "1", capabilities: [fs],\n'
-            'deps: { filecore: { path: "../source" } } }\n', encoding="utf-8")
+        if row in internal:
+            copytree(source, consumer)
+        else:
+            consumer.mkdir()
+            (consumer / "wolf.pkg").write_text(
+                'pkg { name: "row", version: "0.0.1", edition: "1", capabilities: [fs],\n'
+                'deps: { filecore: { path: "../source" } } }\n', encoding="utf-8")
         (consumer / "row.lu").write_bytes((source / "tests" / (row + ".lu")).read_bytes())
         binary = consumer / "row"
         subprocess.run([str(wolf), "build", "row.lu", "-o", str(binary)], cwd=consumer, env=env, check=True)

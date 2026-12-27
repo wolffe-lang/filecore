@@ -1,0 +1,31 @@
+use filecore
+
+fn agrees(c: filecore.Collation, policy: int, left: str, right: str, want: int) -> bool {
+    let data = ("@" + left + "$" + right + "%").bytes()
+    let second = left.len + 2
+    let a = filecore.compare_name_ranges(c, policy, data, 1, left.len, data, second, right.len) else |_| { return false }
+    let b = filecore.compare_name_ranges(c, policy, data, second, right.len, data, 1, left.len) else |_| { return false }
+    a == want && b == -want
+}
+
+fn both(c: filecore.Collation, left: str, right: str, natural: int, legacy: int) -> bool {
+    agrees(c, filecore.GLADE_NATURAL, left, right, natural) && agrees(c, filecore.QUARRY_LEGACY, left, right, legacy)
+}
+
+fn report(row: str, ok: bool) -> int {
+    if ok { print("PASS {row}"); return 0 }
+    print("FAIL {row}")
+    1
+}
+
+fn main() -> int {
+    let c = filecore.collation()
+    let a = report("tokens.date", both(c, "2026-12-27 photo 100.jpg", "2026-12-27 photo 12.jpg", 1, -1) &&
+        both(c, "2026-12-27 photo 2.jpg", "2026-12-27 photo 10.jpg", -1, 1) &&
+        both(c, "2026-2-27 photo 1.jpg", "2026-12-27 photo 1.jpg", -1, 1))
+    let b = report("tokens.scalar", both(c, "café 0100", "café 012", 1, -1) &&
+        both(c, "2026-12-27 À100", "2026-12-27 à12", 1, -1))
+    let d = report("tokens.tie", both(c, "2026-12-27 é-image A", "2026-12-27 é-image a", -1, -1) &&
+        both(c, "2026-12-27 É-image A", "2026-12-27 é-image A", -1, -1))
+    a | b | d
+}

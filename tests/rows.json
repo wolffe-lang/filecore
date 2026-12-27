@@ -6,8 +6,11 @@
     "refresh": ["scan.superseded", "scan.retired", "refresh.same_tick", "refresh.age_edge", "refresh.changed", "refresh.missing", "refresh.clock"],
     "ranges": ["range.order", "range.digits", "range.utf8_boundary", "range.bounds", "range.no_alloc"],
     "flow": ["flow.fragment", "flow.fragment_bounds", "flow.credit", "flow.credit_bounds"],
-    "prefix": ["prefix.digits", "prefix.zeros", "prefix.utf8", "prefix.raw_tie", "prefix.equal", "prefix.bounds"]
+    "prefix": ["prefix.digits", "prefix.zeros", "prefix.utf8", "prefix.raw_tie", "prefix.equal", "prefix.bounds"],
+    "tokens": ["tokens.date", "tokens.scalar", "tokens.tie"],
+    "token_boundary": ["token_boundary.number", "token_boundary.scalar", "token_boundary.malformed", "token_boundary.complete"]
   },
+  "internal_families": ["token_boundary"],
   "plants": {
     "raw": {
       "file": "raw.lu",

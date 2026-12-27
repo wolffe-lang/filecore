@@ -1,0 +1,41 @@
+// The native row runner puts this test inside a fresh library package so it
+// can check the private prefix boundary without exporting a testing API.
+
+fn pair(a: str, b: str) -> int {
+    let left = a.bytes()
+    let right = b.bytes()
+    identical_token_prefix(left, 0, left.len, right, 0, right.len)
+}
+
+fn number() -> bool {
+    let left = "p12q".bytes()
+    let right = "p12r".bytes()
+    let short = identical_token_prefix(left, 0, 2, right, 0, right.len)
+    short == 1 && pair("2026-12-27 photo 100", "2026-12-27 photo 12") == "2026-12-27 photo ".len
+}
+
+fn scalar_boundary() -> bool {
+    pair("À100", "à12") == 0 && pair("é-z", "é-q") == "é-".len
+}
+
+fn malformed() -> bool {
+    let a: List[byte] = [112 as byte, 195 as byte, 65 as byte]
+    let b: List[byte] = [112 as byte, 195 as byte, 66 as byte]
+    let valid: List[byte] = [112 as byte, 195 as byte, 169 as byte]
+    identical_token_prefix(a, 0, a.len, b, 0, b.len) == 1 &&
+        identical_token_prefix(a, 0, 2, valid, 0, valid.len) == 1
+}
+
+fn report(row: str, ok: bool) -> int {
+    if ok { print("PASS {row}"); return 0 }
+    print("FAIL {row}")
+    1
+}
+
+fn main() -> int {
+    let a = report("token_boundary.number", number())
+    let b = report("token_boundary.scalar", scalar_boundary())
+    let d = report("token_boundary.malformed", malformed())
+    let e = report("token_boundary.complete", pair("2026-12-27 café 007", "2026-12-27 café 007") == "2026-12-27 café 007".len)
+    a | b | d | e
+}

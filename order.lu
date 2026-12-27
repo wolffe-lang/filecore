@@ -173,16 +173,21 @@ fn compare_tick(cur: Compare, c: Collation, policy: int, a: List[byte], a_start:
     next
 }
 
-fn compare_spans(c: Collation, policy: int, a: List[byte], a_start: int, a_len: int,
-                 b: List[byte], b_start: int, b_len: int) -> int {
-    // Only skip raw-equal ASCII text. A digit can start a length-ordered
-    // run, and a non-ASCII byte can be part of a scalar or an invalid byte.
+fn identical_token_prefix(a: List[byte], a_start: int, a_len: int,
+                          b: List[byte], b_start: int, b_len: int) -> int {
+    // First witness: the landed ASCII-only behavior, without a token skip.
     var prefix = 0
     while prefix < a_len && prefix < b_len {
         let x = a[a_start + prefix] as int
         if x >= 128 || (x >= 48 && x <= 57) || x != b[b_start + prefix] as int { break }
         prefix += 1
     }
+    prefix
+}
+
+fn compare_spans(c: Collation, policy: int, a: List[byte], a_start: int, a_len: int,
+                 b: List[byte], b_start: int, b_len: int) -> int {
+    let prefix = identical_token_prefix(a, a_start, a_len, b, b_start, b_len)
     var cur = start_compare()
     cur.a = prefix
     cur.b = prefix
