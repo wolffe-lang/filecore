@@ -61,6 +61,30 @@
       "before": "    compare_spans(c, policy, a, a_start, a_len, b, b_start, b_len)",
       "after": "    let copied_a = a[a_start..a_start + a_len]\n    let copied_b = b[b_start..b_start + b_len]\n    compare_spans(c, policy, copied_a, 0, copied_a.len, copied_b, 0, copied_b.len)",
       "red": ["range.no_alloc"]
+    },
+    "flow_fragment_tag": {
+      "file": "worker_flow.lu",
+      "before": "if field != fragments.field || offset != fragments.next { return bad_fragment }",
+      "after": "if offset != fragments.next { return bad_fragment }",
+      "red": ["flow.fragment"]
+    },
+    "flow_fragment_bounds": {
+      "file": "worker_flow.lu",
+      "before": "if field <= 0 || offset < 0 || size <= 0 { return bad_fragment }",
+      "after": "if field < 0 || offset < 0 || size <= 0 { return bad_fragment }",
+      "red": ["flow.fragment_bounds"]
+    },
+    "flow_credit_rows": {
+      "file": "worker_flow.lu",
+      "before": "if grant.bytes < size || (starts_row && grant.rows == 0) { return no_credit }",
+      "after": "if grant.bytes < size { return no_credit }",
+      "red": ["flow.credit"]
+    },
+    "flow_credit_bounds": {
+      "file": "worker_flow.lu",
+      "before": "if size <= 0 || grant.rows < 0 || grant.bytes < 0 { return bad_credit }",
+      "after": "if size < 0 || grant.rows < 0 || grant.bytes < 0 { return bad_credit }",
+      "red": ["flow.credit_bounds"]
     }
   }
 }
