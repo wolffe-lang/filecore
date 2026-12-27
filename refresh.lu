@@ -1,0 +1,67 @@
+/// The current bounded scan's generation; never use a host descriptor as its identity.
+pub struct ScanEpoch {
+    latest: int,
+}
+
+/// Start a new session with no scan.
+pub fn scan_epoch() -> ScanEpoch { ScanEpoch { latest: 0 } }
+
+/// Allocate the next identity. An exhausted session must be replaced.
+pub fn begin_scan(mut epoch: ScanEpoch) -> int ! {generation_exhausted} {
+    if epoch.latest == 9223372036854775807 { return generation_exhausted }
+    epoch.latest += 1
+    epoch.latest
+}
+
+/// Is this response for the session's current running scan?
+pub fn accepts_scan(epoch: ScanEpoch, generation: int) -> bool { true }
+
+/// Retire the matching generation on cancellation or completion.
+pub fn retire_scan(mut epoch: ScanEpoch, generation: int) {
+}
+
+/// The directory still exists.
+pub const STAMP_PRESENT: int = 0
+/// The directory no longer exists.
+pub const STAMP_MISSING: int = 1
+/// No facts are available, not evidence the directory is gone.
+pub const STAMP_UNAVAILABLE: int = 2
+
+/// No name change was observed and the cached listing is safe to reuse.
+pub const LISTING_UNCHANGED: int = 0
+/// Facts changed; refresh the listing.
+pub const LISTING_DIRTY: int = 1
+/// There is not enough evidence to trust the cached listing.
+pub const LISTING_UNTRUSTED: int = 2
+/// The listed directory is gone or was replaced.
+pub const LISTING_LOST: int = 3
+
+/// A held directory's identity and facts, which may be unavailable.
+pub struct FolderStamp {
+    pub state: int,
+    pub identity_known: bool,
+    pub mount: int,
+    pub dev: int,
+    pub ino: int,
+    pub times_known: bool,
+    pub mtime_s: int,
+    pub mtime_ns: int,
+    pub ctime_s: int,
+    pub ctime_ns: int,
+    pub counter_known: bool,
+    pub counter: int,
+}
+
+/// A stamp sampled against a named wall-clock epoch; values come from the caller.
+pub struct StampSample {
+    pub stamp: FolderStamp,
+    pub clock_known: bool,
+    pub clock_epoch: int,
+    pub seen_s: int,
+    pub seen_ns: int,
+}
+
+/// Compare the before/after listing stamps and one on-demand observation.
+pub fn compare_listing(before: StampSample, after: StampSample, request: StampSample) -> int {
+    LISTING_UNCHANGED
+}

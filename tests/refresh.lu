@@ -1,0 +1,70 @@
+use filecore
+
+fn report(row: str, ok: bool) -> int {
+    if ok { print("PASS {row}"); return 0 }
+    print("FAIL {row}")
+    1
+}
+
+fn stamp(seconds: int, nanos: int) -> filecore.FolderStamp {
+    filecore.FolderStamp {
+        state: filecore.STAMP_PRESENT, identity_known: true, mount: 4, dev: 8, ino: 12,
+        times_known: true, mtime_s: seconds, mtime_ns: 0, ctime_s: seconds, ctime_ns: nanos,
+        counter_known: true, counter: 72,
+    }
+}
+
+fn sample(facts: filecore.FolderStamp, seconds: int, nanos: int) -> filecore.StampSample {
+    filecore.StampSample { stamp: copy facts, clock_known: true, clock_epoch: 3, seen_s: seconds, seen_ns: nanos }
+}
+
+fn scans() -> !int {
+    var epoch = filecore.scan_epoch()
+    let a = filecore.begin_scan(mut epoch)?
+    let a_ok = filecore.accepts_scan(epoch, a)
+    let b = filecore.begin_scan(mut epoch)?
+    filecore.retire_scan(mut epoch, a)
+    let old = report("scan.superseded", a_ok && a != b && !filecore.accepts_scan(epoch, a) && filecore.accepts_scan(epoch, b))
+    filecore.retire_scan(mut epoch, b)
+    let retired = report("scan.retired", !filecore.accepts_scan(epoch, b))
+    old | retired
+}
+
+fn stamps() -> int {
+    let facts = stamp(10, 900000000)
+    let recent = sample(facts, 12, 899999999)
+    let edge = sample(facts, 12, 900000000)
+    let now = sample(facts, 13, 0)
+    let same_tick = report("refresh.same_tick", filecore.compare_listing(recent, recent, now) == filecore.LISTING_UNTRUSTED)
+    let late = sample(stamp(9223372036854775806, 0), 9223372036854775807, 0)
+    let age_edge = report("refresh.age_edge", filecore.compare_listing(edge, edge, now) == filecore.LISTING_UNCHANGED &&
+        filecore.compare_listing(late, late, late) == filecore.LISTING_UNTRUSTED)
+
+    var newer = copy now
+    newer.stamp.mtime_ns = 22
+    var seq = copy now
+    seq.stamp.counter += 1
+    let changed = report("refresh.changed", filecore.compare_listing(edge, edge, newer) == filecore.LISTING_DIRTY &&
+        filecore.compare_listing(edge, edge, seq) == filecore.LISTING_DIRTY)
+
+    var gone = copy now
+    gone.stamp.state = filecore.STAMP_MISSING
+    var replaced = copy now
+    replaced.stamp.ino += 1
+    var unknown = copy now
+    unknown.stamp.state = filecore.STAMP_UNAVAILABLE
+    let missing = report("refresh.missing", filecore.compare_listing(edge, edge, gone) == filecore.LISTING_LOST &&
+        filecore.compare_listing(edge, edge, replaced) == filecore.LISTING_LOST &&
+        filecore.compare_listing(edge, edge, unknown) == filecore.LISTING_UNTRUSTED)
+
+    var clock = copy now
+    clock.clock_epoch += 1
+    let clock_ok = report("refresh.clock", filecore.compare_listing(edge, edge, clock) == filecore.LISTING_UNTRUSTED &&
+        filecore.compare_listing(edge, edge, recent) == filecore.LISTING_UNTRUSTED)
+    same_tick | age_edge | changed | missing | clock_ok
+}
+
+fn main() -> !int {
+    let scan = scans()?
+    scan | stamps()
+}

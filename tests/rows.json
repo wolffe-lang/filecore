@@ -2,7 +2,8 @@
   "families": {
     "bytes": ["bytes.raw", "bytes.validate", "bytes.long"],
     "order": ["order.numeric", "order.fold", "order.legacy", "order.sliced"],
-    "list": ["list.first_batch", "list.kinds", "list.stop"]
+    "list": ["list.first_batch", "list.kinds", "list.stop"],
+    "refresh": ["scan.superseded", "scan.retired", "refresh.same_tick", "refresh.age_edge", "refresh.changed", "refresh.missing", "refresh.clock"]
   },
   "plants": {
     "raw": {
