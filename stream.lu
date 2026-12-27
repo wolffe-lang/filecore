@@ -1,0 +1,25 @@
+pub error NameStreamError = {bad_credit, denied, io, not_found, invalid, unsupported, path_bytes_unsupported}
+
+pub struct NameStream { cursor: int }
+
+pub struct ListedName {
+    pub name: Name,
+    pub kind: int,
+}
+
+pub struct NamePage {
+    pub entries: List[ListedName],
+    pub done: bool,
+    pub need_bytes: int,
+}
+
+pub fn open_name_stream(path: AbsolutePath) -> NameStream ! NameStreamError {
+    NameStream { cursor: -1 }
+}
+
+pub fn next_name_page(mut stream: NameStream, max_rows: int, max_bytes: int) -> NamePage ! NameStreamError {
+    NamePage { entries: List[ListedName](), done: true, need_bytes: 0 }
+}
+
+pub fn close_name_stream(take stream: NameStream) -> () ! NameStreamError {
+}
