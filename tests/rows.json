@@ -22,7 +22,7 @@
       "file": "order.lu",
       "before": "let zeros = sign(next.asig - next.a, next.bsig - next.b)",
       "after": "let zeros = sign(next.bsig - next.b, next.asig - next.a)",
-      "red": ["order.numeric", "order.sliced", "range.order", "range.digits"]
+      "red": ["order.numeric", "order.sliced", "range.order", "range.digits", "prefix.zeros"]
     },
     "list": {
       "file": "stream.lu",
