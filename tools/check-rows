@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Run the committed consumer rows and require exact named plant failures."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULT = re.compile(r"(PASS|FAIL) ([a-z][a-z0-9_.]*)\Z")
+
+
+def exact(output, status, all_rows, red):
+    expected = {row: ("FAIL" if row in red else "PASS") for row in all_rows}
+    found = {}
+    for line in output.splitlines():
+        if not (m := RESULT.fullmatch(line)):
+            if line.startswith(("PASS ", "FAIL ")):
+                return False
+            continue
+        verdict, row = m.groups()
+        if row in found:
+            return False
+        found[row] = verdict
+    return int(bool(red)) == status and found == expected
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--wolf", type=Path, required=True)
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--plants", action="store_true")
+    a = p.parse_args()
+    wolf, work = a.wolf.resolve(strict=True), a.work.absolute()
+    work.mkdir()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    plan = json.loads(subprocess.check_output(["git", "show", f"{head}:tests/rows.json"], cwd=ROOT))
+    all_rows = [row for rows in plan["families"].values() for row in rows]
+    if not all_rows or len(set(all_rows)) != len(all_rows):
+        raise SystemExit("row inventory is empty or has duplicates")
+
+    def run(name, red, flags=()):
+        print(f"START {name}", flush=True)
+        got = subprocess.run([sys.executable, "-I", "-u", str(ROOT / "tools/rows.py"),
+                              "--wolf", str(wolf), "--repo", str(ROOT), "--head", head,
+                              "--work", str(work / name), *flags, *plan["families"]], cwd=ROOT,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+                             errors="backslashreplace")
+        for line in got.stdout.splitlines():
+            print(f"  {line}")
+        print(f"END {name} exit={got.returncode}", flush=True)
+        if not exact(got.stdout, got.returncode, all_rows, red):
+            raise SystemExit(f"FAIL {name}.exact")
+        print(f"PASS {name}.exact", flush=True)
+
+    run("core", ())
+    if a.plants:
+        plants = plan["plants"]
+        if not plants:
+            raise SystemExit("no planted faults declared")
+        for kind, edit in plants.items():
+            red = edit["red"]
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", kind) or not red or not set(red) < set(all_rows):
+                raise SystemExit("plant must name an exact proper subset of the rows")
+            run(f"plant.{kind}", red, ("--plant", kind))
+
+
+if __name__ == "__main__":
+    main()

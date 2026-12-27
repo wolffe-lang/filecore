@@ -1,0 +1,27 @@
+{
+  "families": {
+    "bytes": ["bytes.raw", "bytes.validate", "bytes.long"],
+    "order": ["order.numeric", "order.fold", "order.legacy", "order.sliced"],
+    "list": ["list.first_batch", "list.kinds", "list.stop"]
+  },
+  "plants": {
+    "raw": {
+      "file": "raw.lu",
+      "before": "        if b == 0 as byte { return path_has_nul }\n        if b == 47 as byte { return name_has_slash }",
+      "after": "        if b == 47 as byte { return name_has_slash }",
+      "red": ["bytes.validate"]
+    },
+    "order": {
+      "file": "order.lu",
+      "before": "let zeros = sign(next.asig - next.a, next.bsig - next.b)",
+      "after": "let zeros = sign(next.bsig - next.b, next.asig - next.a)",
+      "red": ["order.numeric", "order.sliced"]
+    },
+    "list": {
+      "file": "stream.lu",
+      "before": "        if bytes > remaining {",
+      "after": "        if bytes > remaining && remaining == 0 {",
+      "red": ["list.first_batch", "list.kinds"]
+    }
+  }
+}
