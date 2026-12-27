@@ -28,12 +28,42 @@ def exact(output, status, all_rows, red):
     return int(bool(red)) == status and found == expected
 
 
+def run_all(cases, run):
+    failed = []
+    for name, red, flags in cases:
+        if not run(name, red, flags):
+            failed.append(name)
+    return failed
+
+
+def self_test():
+    rows = ("row.first", "row.second")
+    cases = [("plant.first", ("row.first",), ()), ("plant.second", ("row.second",), ())]
+    seen = []
+
+    def fixture(name, red, flags):
+        seen.append(name)
+        # First plant is inexact; the second is valid and still has to run.
+        output = "FAIL row.first\nFAIL row.second" if name == "plant.first" else "PASS row.first\nFAIL row.second"
+        return exact(output, 1, rows, red)
+
+    if run_all(cases, fixture) != ["plant.first"] or seen != ["plant.first", "plant.second"]:
+        raise SystemExit("FAIL rows.runner.selftest")
+    print("PASS rows.runner.selftest")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--wolf", type=Path, required=True)
-    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--wolf", type=Path)
+    p.add_argument("--work", type=Path)
     p.add_argument("--plants", action="store_true")
+    p.add_argument("--self-test", action="store_true")
     a = p.parse_args()
+    self_test()
+    if a.self_test:
+        return 0
+    if a.wolf is None or a.work is None:
+        p.error("--wolf and --work are required, except for --self-test")
     wolf, work = a.wolf.resolve(strict=True), a.work.absolute()
     work.mkdir()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -53,10 +83,13 @@ def main():
             print(f"  {line}")
         print(f"END {name} exit={got.returncode}", flush=True)
         if not exact(got.stdout, got.returncode, all_rows, red):
-            raise SystemExit(f"FAIL {name}.exact")
+            print(f"FAIL {name}.exact", flush=True)
+            print(f"  expected failed rows: {', '.join(red) if red else 'none'}", flush=True)
+            return False
         print(f"PASS {name}.exact", flush=True)
+        return True
 
-    run("core", ())
+    cases = [("core", (), ())]
     if a.plants:
         plants = plan["plants"]
         if not plants:
@@ -65,8 +98,11 @@ def main():
             red = edit["red"]
             if not re.fullmatch(r"[a-z][a-z0-9_]*", kind) or not red or not set(red) < set(all_rows):
                 raise SystemExit("plant must name an exact proper subset of the rows")
-            run(f"plant.{kind}", red, ("--plant", kind))
+            cases.append((f"plant.{kind}", red, ("--plant", kind)))
+    failed = run_all(cases, run)
+    print(f"rows and controls: {len(cases) - len(failed)}/{len(cases)} exact")
+    return int(bool(failed))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
